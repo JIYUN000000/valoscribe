@@ -154,6 +154,8 @@ class TestDownloadYoutube:
 
         assert download_call_opts is not None, "Could not find download call with format"
         format_str = download_call_opts["format"]
+        assert "vcodec^=avc1" in format_str
+        assert not format_str.endswith("/best")
         assert "height<=720" in format_str
         assert "fps<=30" in format_str
         assert "ext=mkv" in format_str

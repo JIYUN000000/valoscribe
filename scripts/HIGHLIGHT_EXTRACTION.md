@@ -1,5 +1,47 @@
 # Highlight Extraction
 
+## One Highlight Per Round (Current Training Policy)
+
+Training data now uses exactly one transcript-backed highlight for every
+round. `extract_highlights_per_round.py` keeps the existing hybrid event policy
+(`kill_burst`, `multi_kill`, `high_kill_round`, `round_decider`, and `clutch`),
+merges nearby candidates, and chooses the best candidate that contains at
+least one complete STT segment.
+
+When no eligible event candidate exists, it creates one fallback:
+
+1. Prefer the densest kill window and the closest complete STT segment.
+2. If the log has no kills, use the strongest non-empty STT segment.
+3. If a round has no non-empty STT, fail before deleting existing outputs.
+
+Filenames are tied directly to round numbers:
+
+```text
+highlight_001_r01.mp4
+highlight_002_r02.mp4
+...
+```
+
+The final manifest is validated so that round videos, manifest entries,
+highlight videos, and highlight transcripts have a one-to-one relationship.
+
+Preview all currently complete maps without changing files:
+
+```bash
+scripts/extract_all_highlights_per_round.sh --dry-run
+```
+
+Regenerate existing highlights with round-based filenames and fill every
+previously uncovered round:
+
+```bash
+scripts/extract_all_highlights_per_round.sh --clean-output --overwrite
+```
+
+The legacy sections below document the candidate scoring policy reused by the
+new per-round extractor. The old `--top-n` final selection is no longer the
+training-data policy.
+
 This document describes how `scripts/extract_highlights.py` selects, scores, merges, and exports highlight clips from Valoscribe per-round event logs.
 
 ## Inputs

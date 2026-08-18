@@ -1,0 +1,10 @@
+{
+  "name": "WDG Challengers Korea 2025",
+  "config": "../../config/wdg2025.json",
+  "templates": {
+    "score_digits": "templates/score_digits",
+    "preround_credits": "templates/credits/credits_icon_preround.png",
+    "preround_agents": "templates/preround_agents",
+    "active_round_agents": "templates/active_round_agents"
+  }
+}

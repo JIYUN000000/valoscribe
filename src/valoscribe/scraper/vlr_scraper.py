@@ -6,8 +6,9 @@ from VLR.gg match pages for Valorant esports analysis.
 """
 
 from __future__ import annotations
+import re
 from typing import Optional
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -15,6 +16,44 @@ from bs4 import BeautifulSoup
 from valoscribe.utils.logger import get_logger
 
 log = get_logger(__name__)
+
+DEFAULT_MAP_DURATION_SECONDS = 5400
+NEXT_MAP_GUARD_SECONDS = 60
+
+
+def _parse_vod_timestamp(timestamp: str) -> Optional[float]:
+    """Parse the timestamp forms commonly used in YouTube VOD links."""
+    value = timestamp.strip()
+    if not value:
+        return None
+
+    try:
+        return float(value[:-1] if value.endswith("s") and value[:-1].isdigit() else value)
+    except ValueError:
+        pass
+
+    if ":" in value:
+        try:
+            parts = [float(part) for part in value.split(":")]
+        except ValueError:
+            return None
+        if len(parts) == 2:
+            return parts[0] * 60 + parts[1]
+        if len(parts) == 3:
+            return parts[0] * 3600 + parts[1] * 60 + parts[2]
+        return None
+
+    match = re.fullmatch(
+        r"(?:(?P<hours>\d+)h)?(?:(?P<minutes>\d+)m)?(?:(?P<seconds>\d+)s)?",
+        value,
+    )
+    if not match or not any(match.groupdict().values()):
+        return None
+    return (
+        float(match.group("hours") or 0) * 3600
+        + float(match.group("minutes") or 0) * 60
+        + float(match.group("seconds") or 0)
+    )
 
 
 class VLRScraper:
@@ -60,6 +99,7 @@ class VLRScraper:
                         "map_number": int,
                         "map_name": str,
                         "vod_url": str,
+                        "duration": float,
                         "starting_sides": {"team1": "attack"|"defense", "team2": "attack"|"defense"},
                         "players": [
                             {"name": str, "team": str, "agent": str},
@@ -97,18 +137,19 @@ class VLRScraper:
         # Extract VOD URLs for each map
         vod_urls = self._extract_vod_urls(soup)
         log.info(f"Found {len(vod_urls)} map VOD URLs")
+        vod_durations = self._calculate_vod_durations(vod_urls)
 
         # Extract map data from navigation
         map_data = self._extract_map_navigation(soup)
         log.info(f"Found {len(map_data)} maps")
 
-        # Scrape all maps from the same page
-        # Note: All map data is in the HTML in separate vlr-rounds containers
-        # We already have the soup object, so we can extract all maps at once
+        # Scrape all played maps from the same page. Match per-map statistics
+        # by VLR game ID because the page also contains an "all maps" block.
         maps = []
         for i, (game_id, map_name) in enumerate(map_data):
             map_number = i + 1
             vod_url = vod_urls[i] if i < len(vod_urls) else None
+            duration = vod_durations[i] if i < len(vod_durations) else None
 
             log.info(f"Extracting map {map_number}: {map_name} (game_id: {game_id})")
 
@@ -116,10 +157,12 @@ class VLRScraper:
                 soup=soup,
                 map_number=map_number,
                 map_name=map_name,
+                game_id=game_id,
                 vod_url=vod_url,
+                duration=duration,
                 teams=teams,
                 team_logos=team_logos,
-                container_index=i,  # Pass the container index
+                container_index=i,
             )
 
             if map_result:
@@ -130,6 +173,70 @@ class VLRScraper:
             "teams": teams,
             "maps": maps,
         }
+
+    def _calculate_vod_durations(
+        self, vod_urls: list[str]
+    ) -> list[float]:
+        """
+        Calculate safe per-map download durations from timestamped YouTube URLs.
+
+        Consecutive maps from the same source video end one minute before the
+        next map marker. The last map, or a map whose next marker cannot be
+        compared safely, uses the conservative 90-minute fallback.
+        """
+        markers = [self._extract_youtube_marker(url) for url in vod_urls]
+        durations: list[float] = []
+
+        for index, (video_id, start_time) in enumerate(markers):
+            duration = float(DEFAULT_MAP_DURATION_SECONDS)
+
+            if index + 1 < len(markers):
+                next_video_id, next_start_time = markers[index + 1]
+                if (
+                    video_id is not None
+                    and video_id == next_video_id
+                    and start_time is not None
+                    and next_start_time is not None
+                ):
+                    candidate = next_start_time - start_time - NEXT_MAP_GUARD_SECONDS
+                    if candidate > 0:
+                        duration = candidate
+
+            durations.append(duration)
+            log.info(
+                "VOD map %d duration: %.0fs%s",
+                index + 1,
+                duration,
+                " (90 min fallback)"
+                if duration == DEFAULT_MAP_DURATION_SECONDS
+                else " (ends 60s before next map)",
+            )
+
+        return durations
+
+    @staticmethod
+    def _extract_youtube_marker(
+        url: str,
+    ) -> tuple[Optional[str], Optional[float]]:
+        """Return the YouTube video ID and timestamp encoded in a VOD URL."""
+        parsed = urlparse(url)
+        host = parsed.netloc.lower().split(":")[0]
+        query = parse_qs(parsed.query)
+        fragment = parse_qs(parsed.fragment)
+
+        video_id: Optional[str] = None
+        if host in {"youtu.be", "www.youtu.be"}:
+            video_id = parsed.path.strip("/").split("/")[0] or None
+        elif host.endswith("youtube.com"):
+            video_id = query.get("v", [None])[0]
+            if video_id is None:
+                path_parts = [part for part in parsed.path.split("/") if part]
+                if len(path_parts) >= 2 and path_parts[0] in {"embed", "live", "shorts"}:
+                    video_id = path_parts[1]
+
+        timestamp_text = query.get("t", fragment.get("t", [None]))[0]
+        start_time = _parse_vod_timestamp(timestamp_text) if timestamp_text else None
+        return video_id, start_time
 
     def _extract_team_names(self, soup: BeautifulSoup) -> tuple[list[str], list[str]]:
         """
@@ -222,6 +329,9 @@ class VLRScraper:
                 # Skip "All Maps" item
                 if game_id == 'all':
                     continue
+                # A series can end before all scheduled maps are played.
+                if item.get('data-disabled') == '1':
+                    continue
 
                 # Extract map name from text content
                 map_text = item.get_text(strip=True)
@@ -241,7 +351,9 @@ class VLRScraper:
         soup: BeautifulSoup,
         map_number: int,
         map_name: str,
+        game_id: str,
         vod_url: Optional[str],
+        duration: Optional[float],
         teams: list[str],
         team_logos: list[str],
         container_index: int,
@@ -256,7 +368,9 @@ class VLRScraper:
             soup: BeautifulSoup object of the game=all page
             map_number: Map number (1-5)
             map_name: Name of the map (e.g., "Ascent", "Bind")
+            game_id: VLR game ID for this map's statistics container
             vod_url: YouTube VOD URL for this map
+            duration: Safe download duration in seconds
             teams: List of team names [team1, team2]
             container_index: Index of the vlr-rounds container (0-4)
 
@@ -264,12 +378,12 @@ class VLRScraper:
             Dictionary with map data or None if extraction failed
         """
         try:
-            # Extract players from both team tables for this specific map
-            all_players = self._extract_players(soup, teams, container_index)
+            all_players = self._extract_players(soup, game_id)
 
             if len(all_players) != 10:
-                log.warning(
-                    f"Expected 10 players for map {map_number}, found {len(all_players)}"
+                raise ValueError(
+                    f"Expected 10 players for map {map_number} "
+                    f"(game_id={game_id}), found {len(all_players)}"
                 )
 
             # Extract starting sides from the specific container
@@ -299,89 +413,68 @@ class VLRScraper:
                 "map_number": map_number,
                 "map_name": map_name,
                 "vod_url": vod_url,
+                "duration": duration,
                 "teams": team_data,
             }
 
         except Exception as e:
             log.error(f"Failed to extract map {map_number} data: {e}")
-            return None
+            raise
 
-    def _extract_players(self, soup: BeautifulSoup, teams: list[str], container_index: int) -> list[dict]:
+    def _extract_players(self, soup: BeautifulSoup, game_id: str) -> list[dict]:
         """
-        Extract player information from team stat tables for a specific map.
+        Extract player names, teams, and agents from a map overview block.
 
-        Args:
-            soup: BeautifulSoup object of the page
-            teams: List of team names [team1, team2]
-            container_index: Index of the map (0-4) to get the correct stat tables
-
-        Returns list of player dicts with name, team, agent.
+        VLR identifies each played map with ``data-game-id`` and groups the
+        five players from the first header team before the five players from
+        the second header team.
         """
-        players = []
-
-        # Find all stat tables
-        tables = soup.find_all('table', class_='wf-table-inset')
-
-        # First 2 tables are overall match stats, then each map has 2 tables (one per team)
-        # Map 0 (container_index=0) uses tables 2-3
-        # Map 1 (container_index=1) uses tables 4-5
-        # Map 2 (container_index=2) uses tables 6-7, etc.
-        table_start_idx = (container_index + 1) * 2
-        table_end_idx = table_start_idx + 2
-        map_tables = tables[table_start_idx:table_end_idx]
-
-        if len(map_tables) < 2:
-            log.warning(
-                f"Expected 2 stat tables for map {container_index}, found {len(map_tables)}"
+        game_container = soup.find(
+            'div',
+            class_='vm-stats-game',
+            attrs={'data-game-id': game_id},
+        )
+        if game_container is None:
+            raise ValueError(
+                f"Could not find map statistics container for game_id={game_id}"
             )
 
-        # Should have 2 tables (one per team)
-        for team_idx, table in enumerate(map_tables):
-            team_name = teams[team_idx] if team_idx < len(teams) else f"Team{team_idx + 1}"
+        team_names = [
+            node.get_text(" ", strip=True)
+            for node in game_container.select(
+                '.vm-stats-game-header .team-name'
+            )
+        ]
+        if len(team_names) != 2:
+            raise ValueError(
+                f"Expected 2 team names for game_id={game_id}, "
+                f"found {len(team_names)}"
+            )
 
-            # Find all player rows
-            rows = table.find_all('tr')
+        players = []
+        for row in game_container.select('.ovw-row:not(.mod-head)'):
+            name_node = row.select_one('.ovw-player-name')
+            agent_img = row.select_one('.ovw-agents img[title]')
+            if name_node is None or agent_img is None:
+                continue
 
-            for row in rows:
-                # Skip header rows
-                if row.find('th'):
-                    continue
+            players.append({
+                "name": name_node.get_text(strip=True),
+                "agent": agent_img['title'].lower(),
+            })
 
-                cells = row.find_all('td')
-                if len(cells) < 2:
-                    continue
+        if len(players) != 10:
+            raise ValueError(
+                f"Expected 10 player rows for game_id={game_id}, "
+                f"found {len(players)}"
+            )
 
-                # First cell: player info (contains nested divs)
-                player_cell = cells[0]
-
-                # Player name is in first div inside the anchor tag
-                player_link = player_cell.find('a')
-                if player_link:
-                    # Find the div with font-weight: 700 (player name)
-                    name_div = player_link.find('div', style=lambda s: s and 'font-weight: 700' in s)
-                    if name_div:
-                        player_name = name_div.get_text(strip=True)
-                    else:
-                        # Fallback: get first div text
-                        first_div = player_link.find('div')
-                        player_name = first_div.get_text(strip=True) if first_div else "Unknown"
-                else:
-                    player_name = player_cell.get_text(strip=True)
-
-                # Second cell: agent icon with title attribute
-                agent_cell = cells[1]
-                agent_img = agent_cell.find('img')
-
-                if agent_img and agent_img.get('title'):
-                    agent_name = agent_img['title'].lower()
-
-                    players.append({
-                        "name": player_name,
-                        "team": team_name,
-                        "agent": agent_name,
-                    })
-
-                    log.debug(f"Found player: {player_name} ({team_name}) - {agent_name}")
+        for player_index, player in enumerate(players):
+            player["team"] = team_names[0 if player_index < 5 else 1]
+            log.debug(
+                f"Found player: {player['name']} "
+                f"({player['team']}) - {player['agent']}"
+            )
 
         return players
 

@@ -129,6 +129,15 @@ class PhaseDetector:
                 log.debug("Phase: PREROUND (credits visible)")
                 return Phase.PREROUND, detections
 
+            # Some broadcasts hide the player table during the opening buy
+            # countdown. When processing starts at the beginning of a map,
+            # a low timer still identifies that initial pre-round reliably.
+            if current_phase is None and timer_info.time_seconds <= 30.0:
+                log.debug(
+                    "Phase: PREROUND (initial low timer, player table hidden)"
+                )
+                return Phase.PREROUND, detections
+
         # Step 4: Check score for phase transitions
         score_info = self.score_detector.detect(frame)
         detections["score"] = score_info

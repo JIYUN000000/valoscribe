@@ -150,7 +150,7 @@ KOREAN_PARTICLES = [
     "에",
     "로",
 ]
-ENTITY_LINK_THRESHOLD = 0.84
+ENTITY_LINK_THRESHOLD = 0.99
 ENTITY_CANDIDATE_THRESHOLD = 0.74
 
 
@@ -688,15 +688,24 @@ def segment_to_record(
     if entity_candidates:
         record["entity_candidates"] = entity_candidates
 
+    for field in ("avg_logprob", "compression_ratio", "no_speech_prob", "temperature"):
+        value = getattr(segment, field, None)
+        if isinstance(value, (int, float)):
+            record[field] = round(float(value), 6)
+
     if include_words and getattr(segment, "words", None):
-        record["words"] = [
-            {
+        words = []
+        for word in segment.words:
+            word_record = {
                 "start": round(float(word.start), 3),
                 "end": round(float(word.end), 3),
                 "word": word.word,
             }
-            for word in segment.words
-        ]
+            probability = getattr(word, "probability", None)
+            if isinstance(probability, (int, float)):
+                word_record["probability"] = round(float(probability), 6)
+            words.append(word_record)
+        record["words"] = words
 
     return record
 

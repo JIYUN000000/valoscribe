@@ -13,7 +13,7 @@
 #    - Removes VOD to save space
 #
 # Usage:
-#   ./process_vlr_series.sh <vlr_url> [output_base_dir] [--keep-map-video] [--parallel-processes [N]] [--extract-round-clips]
+#   ./process_vlr_series.sh <vlr_url> [output_base_dir] [--keep-map-video] [--parallel-processes [N]] [--extract-round-clips] [--timer-templates DIR] [--hud-profile DIR]
 #
 # Example:
 #   ./process_vlr_series.sh "https://www.vlr.gg/542272/..." ./output --keep-map-video
@@ -88,7 +88,7 @@ extract_round_clips_for_map() {
 
 # Check arguments
 if [ $# -lt 1 ]; then
-    log_error "Usage: $0 <vlr_url> [output_base_dir] [--keep-map-video] [--parallel-processes [N]] [--extract-round-clips]"
+    log_error "Usage: $0 <vlr_url> [output_base_dir] [--keep-map-video] [--parallel-processes [N]] [--extract-round-clips] [--timer-templates DIR] [--hud-profile DIR]"
     log_info "Example: $0 'https://www.vlr.gg/542272/...' ./output"
     log_info "Example: $0 'https://www.vlr.gg/542272/...' ./output --keep-map-video"
     log_info "Example: $0 'https://www.vlr.gg/542272/...' ./output --parallel-processes"
@@ -105,6 +105,8 @@ PARALLEL_PROCESSES=""
 EXTRACT_ROUND_CLIPS=false
 ROUND_PRE_PADDING=0
 ROUND_POST_PADDING=0
+TIMER_TEMPLATES=""
+HUD_PROFILE=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -137,9 +139,25 @@ while [ $# -gt 0 ]; do
             ROUND_POST_PADDING="$2"
             shift
             ;;
+        --timer-templates)
+            if [ $# -lt 2 ]; then
+                log_error "--timer-templates requires a directory"
+                exit 1
+            fi
+            TIMER_TEMPLATES="$2"
+            shift
+            ;;
+        --hud-profile)
+            if [ $# -lt 2 ]; then
+                log_error "--hud-profile requires a directory"
+                exit 1
+            fi
+            HUD_PROFILE="$2"
+            shift
+            ;;
         -*)
             log_error "Unknown option: $1"
-            log_error "Usage: $0 <vlr_url> [output_base_dir] [--keep-map-video] [--parallel-processes [N]] [--extract-round-clips]"
+            log_error "Usage: $0 <vlr_url> [output_base_dir] [--keep-map-video] [--parallel-processes [N]] [--extract-round-clips] [--timer-templates DIR] [--hud-profile DIR]"
             exit 1
             ;;
         *)
@@ -148,6 +166,24 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+TIMER_TEMPLATE_ARGS=()
+if [ -n "$TIMER_TEMPLATES" ]; then
+    if [ ! -d "$TIMER_TEMPLATES" ]; then
+        log_error "Timer template directory not found: $TIMER_TEMPLATES"
+        exit 1
+    fi
+    TIMER_TEMPLATE_ARGS=(--timer-templates "$TIMER_TEMPLATES")
+fi
+
+HUD_PROFILE_ARGS=()
+if [ -n "$HUD_PROFILE" ]; then
+    if [ ! -f "$HUD_PROFILE/profile.json" ]; then
+        log_error "HUD profile manifest not found: $HUD_PROFILE/profile.json"
+        exit 1
+    fi
+    HUD_PROFILE_ARGS=(--hud-profile "$HUD_PROFILE")
+fi
 
 if [ -n "$PARALLEL_PROCESSES" ]; then
     if [ "$PARALLEL_PROCESSES" != "auto" ] && [ "$PARALLEL_PROCESSES" -lt 1 ]; then
@@ -159,6 +195,12 @@ fi
 
 if [ "$EXTRACT_ROUND_CLIPS" = true ]; then
     KEEP_MAP_VIDEO=true
+fi
+if [ -n "$TIMER_TEMPLATES" ]; then
+    log_info "Timer templates: $TIMER_TEMPLATES"
+fi
+if [ -n "$HUD_PROFILE" ]; then
+    log_info "HUD profile: $HUD_PROFILE"
 fi
 
 # Extract match ID from URL for unique directory naming
@@ -472,7 +514,9 @@ for ((i=1; i<=NUM_MAPS; i++)); do
             --output "$OUTPUT_DIR" \
             --fps 4 \
             --quiet \
-            --mute-agent-detector
+            --mute-agent-detector \
+            "${TIMER_TEMPLATE_ARGS[@]}" \
+            "${HUD_PROFILE_ARGS[@]}"
             # --show
         ORCHESTRATION_STATUS=$?
         set -e
@@ -591,7 +635,9 @@ if [ -n "$PARALLEL_PROCESSES" ]; then
                         --output "$OUTPUT_DIR" \
                         --fps 4 \
                         --quiet \
-                        --mute-agent-detector
+                        --mute-agent-detector \
+                        "${TIMER_TEMPLATE_ARGS[@]}" \
+                        "${HUD_PROFILE_ARGS[@]}"
                     STATUS=$?
                     set -e
 

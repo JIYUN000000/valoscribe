@@ -33,6 +33,16 @@ def process_vod(
         "-c",
         help="Path to HUD config file (default: champs2025.json)",
     ),
+    timer_template_dir: Optional[Path] = typer.Option(
+        None,
+        "--timer-templates",
+        help="Directory containing custom timer digit templates (0.png through 9.png)",
+    ),
+    hud_profile_dir: Optional[Path] = typer.Option(
+        None,
+        "--hud-profile",
+        help="HUD profile directory containing profile.json and detector templates",
+    ),
     fps: float = typer.Option(
         4.0,
         "--fps",
@@ -135,6 +145,71 @@ def process_vod(
         typer.echo("Error: --show-prev-frame requires --show to be enabled", err=True)
         raise typer.Exit(1)
 
+    profile_paths: dict[str, Path] = {}
+    if hud_profile_dir is not None:
+        manifest_path = hud_profile_dir / "profile.json"
+        try:
+            with open(manifest_path) as profile_file:
+                manifest = json.load(profile_file)
+            profile_config = manifest.get("config")
+            if profile_config:
+                profile_paths["config"] = (hud_profile_dir / profile_config).resolve()
+            for name, relative_path in manifest.get("templates", {}).items():
+                profile_paths[name] = (hud_profile_dir / relative_path).resolve()
+        except Exception as exc:
+            typer.echo(f"Error loading HUD profile {manifest_path}: {exc}", err=True)
+            raise typer.Exit(1) from exc
+
+        required_profile_paths = {
+            "config",
+            "score_digits",
+            "preround_credits",
+            "preround_agents",
+            "active_round_agents",
+        }
+        missing_profile_paths = sorted(required_profile_paths - profile_paths.keys())
+        if missing_profile_paths:
+            typer.echo(
+                "Error: HUD profile is missing entries: "
+                + ", ".join(missing_profile_paths),
+                err=True,
+            )
+            raise typer.Exit(1)
+        missing_files = [
+            f"{name}: {path}"
+            for name, path in profile_paths.items()
+            if not path.exists()
+        ]
+        if missing_files:
+            typer.echo(
+                "Error: HUD profile paths do not exist:\n  "
+                + "\n  ".join(missing_files),
+                err=True,
+            )
+            raise typer.Exit(1)
+        if config_path is None:
+            config_path = profile_paths["config"]
+
+    if timer_template_dir is not None:
+        if not timer_template_dir.is_dir():
+            typer.echo(
+                f"Error: Timer template directory not found: {timer_template_dir}",
+                err=True,
+            )
+            raise typer.Exit(1)
+        missing_digits = [
+            str(digit)
+            for digit in range(10)
+            if not (timer_template_dir / f"{digit}.png").is_file()
+        ]
+        if missing_digits:
+            typer.echo(
+                "Error: Timer template set is incomplete. Missing: "
+                + ", ".join(f"{digit}.png" for digit in missing_digits),
+                err=True,
+            )
+            raise typer.Exit(1)
+
     # Load VLR metadata
     if not quiet:
         typer.echo(f"Loading VLR metadata from {metadata_path}...")
@@ -169,6 +244,11 @@ def process_vod(
         vlr_metadata=vlr_metadata,
         output_dir=output_dir,
         config_path=config_path,
+        timer_template_dir=timer_template_dir,
+        score_template_dir=profile_paths.get("score_digits"),
+        preround_credits_template_path=profile_paths.get("preround_credits"),
+        preround_agent_template_dir=profile_paths.get("preround_agents"),
+        active_agent_template_dir=profile_paths.get("active_round_agents"),
         fps=fps,
         debug_player_filter=player_filter,
     )

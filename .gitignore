@@ -49,6 +49,7 @@ nrg_edg_output/
 debug_frames/
 debug_crops/
 *.log
+cookies.txt
 
 # OS
 .DS_Store

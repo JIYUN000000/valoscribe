@@ -659,6 +659,7 @@ def split_metadata(
             "map": map_name,
             "map_number": map_number,
             "vod_url": map_data.get("vod_url"),
+            "duration": map_data.get("duration"),
             "match_url": series_metadata.get("match_url"),
         }
 
@@ -694,4 +695,3 @@ def split_metadata(
 def version() -> None:
     """Show valoscribe version."""
     typer.echo("valoscribe v0.1.0")
-

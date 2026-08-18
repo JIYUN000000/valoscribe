@@ -1,4 +1,5 @@
 from __future__ import annotations
+import os
 from pathlib import Path
 from typing import Optional, Callable, Dict, Any
 
@@ -117,7 +118,7 @@ def download_youtube(
     Download a YouTube VOD to a single merged file suitable for OpenCV.
     Returns metadata including the final output path.
 
-    - Chooses best video ≤ prefer_height and ≤ prefer_fps, prefers MP4 container.
+    - Chooses H.264 video ≤ prefer_height and ≤ prefer_fps, preferring MP4.
     - Merges audio+video into a single file via ffmpeg.
     - If the exact file exists and overwrite=False, reuses it.
 
@@ -127,6 +128,13 @@ def download_youtube(
     - Downloads full video, then trims with ffmpeg (fast stream copy, no re-encode)
     - If duration extends beyond video end, trims to end without error
     """
+    cookie_file = os.environ.get("VALOSCRIBE_COOKIES")
+    if cookie_file:
+        cookie_path = Path(cookie_file).expanduser()
+        if not cookie_path.is_file():
+            raise FileNotFoundError(f"Cookie file not found: {cookie_path}")
+        cookie_file = str(cookie_path)
+
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -153,13 +161,15 @@ def download_youtube(
     # Filename template; keeping ID avoids title collisions.
     outtmpl = str(out_dir / "%(title).200B-%(id)s.%(ext)s")
 
-    # Format selection logic:
-    # Try best video (height/fps/ext filters) + best audio (m4a) -> MP4; fall back to best single.
+    # Require H.264/AVC so downloaded videos remain compatible with OpenCV.
+    # Try separate video and audio streams first, then a combined H.264 stream.
     fmt = (
-        f"bestvideo[height<={prefer_height}][fps<={prefer_fps}][ext={prefer_ext}]"
+        f"bestvideo[vcodec^=avc1][height<={prefer_height}]"
+        f"[fps<={prefer_fps}][ext={prefer_ext}]"
         "+bestaudio[ext=m4a]/"
-        f"best[height<={prefer_height}][fps<={prefer_fps}][ext={prefer_ext}]/"
-        "best"
+        f"best[vcodec^=avc1][height<={prefer_height}]"
+        f"[fps<={prefer_fps}][ext={prefer_ext}]/"
+        "best[vcodec^=avc1]"
     )
 
     hooks = [_TqdmProgressHook()]
@@ -183,6 +193,8 @@ def download_youtube(
         "concurrent_fragment_downloads": 5,
         # ytdlp caches format data; safe to keep defaults
     }
+    if cookie_file:
+        ydl_opts["cookiefile"] = cookie_file
 
     # Add download sections for timestamped clips
     # Note: We'll trim after download using ffmpeg subprocess
@@ -200,7 +212,11 @@ def download_youtube(
 
     # If overwrite=False and potential output already exists, short-circuit.
     # We can't know exact final path before download, so we probe info first.
-    with YoutubeDL({"quiet": True, "no_warnings": True}) as probe:
+    probe_opts = {"quiet": True, "no_warnings": True}
+    if cookie_file:
+        probe_opts["cookiefile"] = cookie_file
+
+    with YoutubeDL(probe_opts) as probe:
         info = probe.extract_info(url, download=False)
     title = info.get("title")
     vid = info.get("id")

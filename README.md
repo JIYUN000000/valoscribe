@@ -410,6 +410,34 @@ uv run valoscribe orchestrate process-vod \
   --output ./map1_output
 ```
 
+For a WDG Challengers Korea broadcast, select the bundled WDG HUD profile.
+The profile supplies the WDG-specific crop coordinates and score, credits, and
+agent templates together:
+
+```bash
+uv run valoscribe orchestrate process-vod \
+  ./vods/map1.mp4 \
+  ./metadata/map1.json \
+  --output ./map1_output \
+  --hud-profile ./src/valoscribe/hud_profiles/wdg2025
+```
+
+The series script accepts the same profile:
+
+```bash
+./scripts/process_vlr_series.sh \
+  "https://www.vlr.gg/..." \
+  ./series_output \
+  --keep-map-video \
+  --hud-profile ./src/valoscribe/hud_profiles/wdg2025
+```
+
+HUD profiles are broadcast-layout specific, not match specific. You only need
+to add a new agent portrait when that broadcaster shows an agent which is not
+already present in the profile. Ability and ultimate state detection is
+geometry/blob based; those are configured by HUD coordinates and are not fixed
+by extracting agent portrait templates.
+
 ### Batch Processing
 
 Process multiple matches in parallel:
@@ -710,12 +738,41 @@ HUD coordinate configurations define where to find UI elements in the video fram
 
 If you need to process VODs with different HUD layouts:
 
-1. Extract template coordinates using the `extract` commands:
+1. Extract detector-ready agent portrait templates from clear 1080p frames:
    ```bash
-   uv run valoscribe extract agent-icon --video ./vods/match.mp4 --frame 1000 --player-index 0
+   # Pre-round portraits (one frame from each side)
+   uv run valoscribe extract agent-icon \
+     --video ./vods/match.mp4 --frame 1000 --player-index 0 \
+     --agent phoenix --type preround-attack
+
+   uv run valoscribe extract agent-icon \
+     --video ./vods/match.mp4 --frame 50000 --player-index 5 \
+     --agent phoenix --type preround-defense
+
+   # Active-round portrait
+   uv run valoscribe extract agent-icon \
+     --video ./vods/match.mp4 --frame 1500 --player-index 0 \
+     --agent phoenix --type active
+
+   # Killfeed portrait when Phoenix is the victim. Victim portraits are
+   # right-aligned, so the command crops and flips them automatically.
+   uv run valoscribe extract agent-icon \
+     --video ./vods/match.mp4 --frame 3000 --entry 0 \
+     --agent phoenix --type killfeed-attack --role victim
+
+   uv run valoscribe extract agent-icon \
+     --video ./vods/match.mp4 --frame 60000 --entry 0 \
+     --agent phoenix --type killfeed-defense --role victim
    ```
 
-2. Create a new config JSON with updated coordinates
+   `--frame` is a zero-based video frame number. For a killfeed killer
+   portrait, pass `--role killer --icon-box x,y,width,height` because its
+   horizontal position changes with the player-name length. Use
+   `--output-root` to save outside the package template directory, and
+   `--overwrite` to replace an existing template.
+
+2. If the broadcast uses a different HUD layout, create a new config JSON with
+   updated coordinates.
 
 3. Pass your config to the `orchestrate process` command:
    ```bash

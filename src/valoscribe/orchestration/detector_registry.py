@@ -39,6 +39,11 @@ class DetectorRegistry:
         self,
         config_path: Optional[Path] = None,
         ocr_engine: Optional[OCREngine] = None,
+        timer_template_dir: Optional[Path] = None,
+        score_template_dir: Optional[Path] = None,
+        preround_credits_template_path: Optional[Path] = None,
+        preround_agent_template_dir: Optional[Path] = None,
+        active_agent_template_dir: Optional[Path] = None,
     ):
         """
         Initialize detector registry.
@@ -46,6 +51,7 @@ class DetectorRegistry:
         Args:
             config_path: Path to HUD config file (default: champs2025.json)
             ocr_engine: Optional OCR engine instance (creates new if None)
+            timer_template_dir: Optional directory containing timer digit templates
         """
         # Initialize shared dependencies
         if config_path:
@@ -53,6 +59,11 @@ class DetectorRegistry:
         else:
             self.cropper = Cropper()  # Use default config
         self.ocr_engine = ocr_engine or OCREngine()
+        self.timer_template_dir = timer_template_dir
+        self.score_template_dir = score_template_dir
+        self.preround_credits_template_path = preround_credits_template_path
+        self.preround_agent_template_dir = preround_agent_template_dir
+        self.active_agent_template_dir = active_agent_template_dir
 
         log.info(f"DetectorRegistry initializing with HUD config: {self.cropper.config['name']}")
 
@@ -67,8 +78,14 @@ class DetectorRegistry:
 
     def _init_template_detectors(self) -> None:
         """Initialize template-based detectors."""
-        self.timer_detector = TemplateTimerDetector(self.cropper)
-        self.score_detector = TemplateScoreDetector(self.cropper)
+        self.timer_detector = TemplateTimerDetector(
+            self.cropper,
+            template_dir=self.timer_template_dir,
+        )
+        self.score_detector = TemplateScoreDetector(
+            self.cropper,
+            template_dir=self.score_template_dir,
+        )
         self.spike_detector = TemplateSpikeDetector(self.cropper)
         self.health_detector = TemplateHealthDetector(self.cropper)
         self.armor_detector = TemplateArmorDetector(self.cropper)
@@ -83,8 +100,14 @@ class DetectorRegistry:
 
     def _init_preround_detectors(self) -> None:
         """Initialize preround-specific detectors."""
-        self.preround_credits_detector = PreroundCreditsDetector(self.cropper)
-        self.preround_agent_detector = TemplateAgentDetector(self.cropper)
+        self.preround_credits_detector = PreroundCreditsDetector(
+            self.cropper,
+            template_path=self.preround_credits_template_path,
+        )
+        self.preround_agent_detector = TemplateAgentDetector(
+            self.cropper,
+            template_dir=self.preround_agent_template_dir,
+        )
         self.preround_ability_detector = PreroundAbilityDetector(self.cropper)
         self.preround_ultimate_detector = PreroundUltimateDetector(self.cropper)
 
@@ -92,7 +115,10 @@ class DetectorRegistry:
 
     def _init_inround_detectors(self) -> None:
         """Initialize inround-specific detectors."""
-        self.inround_agent_detector = ActiveRoundAgentDetector(self.cropper)
+        self.inround_agent_detector = ActiveRoundAgentDetector(
+            self.cropper,
+            template_dir=self.active_agent_template_dir,
+        )
         self.inround_ability_detector = AbilityDetector(self.cropper)
         self.inround_ultimate_detector = UltimateDetector(self.cropper)
 

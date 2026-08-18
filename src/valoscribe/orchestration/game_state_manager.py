@@ -33,6 +33,11 @@ class GameStateManager:
         vlr_metadata: dict,
         output_dir: Path,
         config_path: Optional[Path] = None,
+        timer_template_dir: Optional[Path] = None,
+        score_template_dir: Optional[Path] = None,
+        preround_credits_template_path: Optional[Path] = None,
+        preround_agent_template_dir: Optional[Path] = None,
+        active_agent_template_dir: Optional[Path] = None,
         fps: float = 4.0,
         debug_player_filter: Optional[int] = None,
     ):
@@ -44,6 +49,7 @@ class GameStateManager:
             vlr_metadata: VLR scraper output with team/player info
             output_dir: Directory for output files
             config_path: Optional path to HUD config.yaml
+            timer_template_dir: Optional directory containing timer digit templates
             fps: Target FPS for processing (default: 4.0)
             debug_player_filter: Optional player index to filter debug logs (0-9)
         """
@@ -54,7 +60,14 @@ class GameStateManager:
         self.debug_player_filter = debug_player_filter
 
         # Initialize components
-        self._init_components(config_path)
+        self._init_components(
+            config_path,
+            timer_template_dir,
+            score_template_dir,
+            preround_credits_template_path,
+            preround_agent_template_dir,
+            active_agent_template_dir,
+        )
 
         # Internal state
         self.current_phase = None  # Will be set to first detected game phase
@@ -75,10 +88,25 @@ class GameStateManager:
         if debug_player_filter is not None:
             log.info(f"Debug output filtered to player {debug_player_filter}")
 
-    def _init_components(self, config_path: Optional[Path]) -> None:
+    def _init_components(
+        self,
+        config_path: Optional[Path],
+        timer_template_dir: Optional[Path],
+        score_template_dir: Optional[Path],
+        preround_credits_template_path: Optional[Path],
+        preround_agent_template_dir: Optional[Path],
+        active_agent_template_dir: Optional[Path],
+    ) -> None:
         """Initialize all orchestration components."""
         # Detector registry (initializes all detectors without OCR usage in GameStateManager)
-        self.detector_registry = DetectorRegistry(config_path=config_path)
+        self.detector_registry = DetectorRegistry(
+            config_path=config_path,
+            timer_template_dir=timer_template_dir,
+            score_template_dir=score_template_dir,
+            preround_credits_template_path=preround_credits_template_path,
+            preround_agent_template_dir=preround_agent_template_dir,
+            active_agent_template_dir=active_agent_template_dir,
+        )
 
         # Phase detector (not in registry, needs specific detectors)
         self.phase_detector = PhaseDetector(
@@ -901,10 +929,36 @@ class GameStateManager:
         self, timestamp: float, frame: np.ndarray, phase_detections: dict
     ) -> None:
         """Process ACTIVE_ROUND phase - detect player states and killfeed."""
-        # Skip if player trackers not initialized yet
+        # A VOD clip may begin after the opening pre-round player table has
+        # disappeared. Recover the scoreboard ordering from the active HUD.
         if self.player_trackers is None:
-            log.warning("Skipping active round processing - player trackers not initialized")
-            return
+            detected_agents = [
+                self.detector_registry.inround_agent_detector.detect(frame, slot_idx)
+                for slot_idx in range(10)
+            ]
+            if all(agent is not None for agent in detected_agents):
+                detected_sides = ["attack"] * 5 + ["defense"] * 5
+                log.info(
+                    "Initializing player trackers from active-round HUD: "
+                    f"{detected_agents}"
+                )
+                self._initialize_player_trackers_from_agents(
+                    detected_agents,
+                    detected_sides,
+                )
+                self.detector_registry.reinitialize_killfeed(detected_agents)
+                self.detector_registry.preround_agent_detector.set_agent_filter(
+                    detected_agents
+                )
+                self.detector_registry.inround_agent_detector.set_agent_filter(
+                    detected_agents
+                )
+            else:
+                log.warning(
+                    "Skipping active round processing - player trackers not "
+                    f"initialized and active HUD incomplete: {detected_agents}"
+                )
+                return
 
         # Check for spike plant
         spike_info = phase_detections.get("spike")

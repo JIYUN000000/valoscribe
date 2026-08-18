@@ -34,20 +34,67 @@ Place the following template images in this directory:
 
 When the timer runs low, the text color changes to red. The preprocessing uses Otsu's automatic thresholding to handle both white text (normal) and red text (low timer), so you should extract templates from frames with white text for consistency.
 
-## Extraction Tips
+## Automatic Extraction
 
-You can extract templates by:
-1. Using `extract-timer-crops` to save preprocessed crops
-2. Finding frames with clear, well-detected individual digits (0-9)
-3. Manually cropping individual digits from the preprocessed images
-4. Saving as PNG files named by the digit they represent (0.png - 9.png)
-
-## Example Usage
+You do not need to crop individual digits by hand. Pick a frame where the timer
+is clearly visible and provide the value shown on screen:
 
 ```bash
-# Extract timer crops every 10 seconds from a VOD
-python -m valoscribe extract-timer-crops video.mp4 -o ./timer_crops -i 10
+valoscribe extract timer-digits video.mp4 \
+  --frame 3596 \
+  --value 1:04 \
+  --output ./timer_digits \
+  --save-debug
+```
 
-# Browse the preprocessed images to find good examples of each digit
-# Manually crop and save individual digits as 0.png, 1.png, ..., 9.png
+The command applies the same preprocessing as `TemplateTimerDetector`, removes
+the colon or period, segments the digit glyphs, and saves them under their
+labels. In this example it creates `1.png`, `0.png`, and `4.png`.
+
+Run the command again on other labeled frames, using the same output directory.
+Existing digits are preserved, and the summary reports which of `0` through `9`
+are still missing:
+
+```bash
+valoscribe extract timer-digits video.mp4 \
+  --frame 7120 \
+  --value 0:23 \
+  --output ./timer_digits
+```
+
+Once all ten files exist, apply the set to full VOD processing with:
+
+```bash
+valoscribe orchestrate process-vod video.mp4 metadata.json \
+  --output ./output \
+  --timer-templates ./timer_digits
+```
+
+For the VLR series pipeline, pass the same directory:
+
+```bash
+./scripts/process_vlr_series.sh VLR_URL ./series_output \
+  --keep-map-video \
+  --timer-templates ./timer_digits
+```
+
+The processing commands reject incomplete custom sets instead of silently
+running with missing digits.
+
+Accepted values are:
+
+- `m:ss`, such as `1:04`, during the normal round timer
+- `ss.cc`, such as `09.67`, during the final ten seconds
+
+Use `--overwrite` if a clearer frame should replace an existing digit. Use
+`--config path/to/hud.json` when the timer coordinates differ from
+`champs2025.json`. `--save-debug` writes the original crop, binary crop, and an
+annotated segmentation image under `OUTPUT/debug/`.
+
+For locating candidate frames, the optional sampling command is:
+
+```bash
+valoscribe extract timer-crops video.mp4 \
+  --output ./timer_crops \
+  --interval 10
 ```
