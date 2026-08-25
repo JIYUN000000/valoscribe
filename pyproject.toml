@@ -3,7 +3,9 @@ name = "valoscribe"
 version = "0.1.0"
 description = "Computer vision pipeline for analyzing Valorant esports VODs"
 readme = "README.md"
-requires-python = ">=3.10"
+# Pinned to match vallm's range (Interactive-Machine-Intelligence-Lab/vallm) so both
+# projects' dependencies resolve into one shared environment.
+requires-python = ">=3.12,<3.13"
 dependencies = [
     "opencv-python>=4.8.0",
     "numpy>=1.24.0",
@@ -18,6 +20,11 @@ dependencies = [
     "playwright>=1.40.0",  # Browser automation for VLR scraper
     "faster-whisper>=1.2.1",
     "easyocr>=1.7.2",  # OCR for scripts/extract_events_ocr.py (killfeed/score/timer, GPU/MPS-accelerated)
+    # vallm pipeline deps -- shared environment, see [dependency-groups] below for torch.
+    "transformers>=4.57.0",
+    "qwen-vl-utils>=0.0.14",
+    "peft>=0.20.0",
+    "accelerate>=1.14.0",
 ]
 
 [project.optional-dependencies]
@@ -27,6 +34,27 @@ dev = [
     "ruff>=0.1.0",  # Fast linter/formatter from Astral
 ]
 
+# torch/torchvision/torchcodec split by accelerator, mirroring vallm's own pyproject.toml.
+# On macOS the "cpu" and "cu126" indexes serve byte-identical universal wheels (MPS included) --
+# verified by comparing file size/hash against the plain PyPI wheel this project used before.
+# On Linux the two variants are genuinely different builds, which is what the group split and
+# `conflicts` declaration below exist to keep from being installed together.
+#
+#     uv sync                                     -> default (matches this project's own use)
+#     uv sync --no-default-groups --group cu126    -> Linux GPU training (vallm side)
+[dependency-groups]
+cpu = [
+    "torch>=2.13.0",
+    "torchvision>=0.28.0",
+    "torchcodec>=0.15.0",
+]
+cu126 = [
+    "torch>=2.13.0",
+    "torchvision>=0.28.0",
+    "torchcodec>=0.15.0",
+    "kernels>=0.16.0,<0.17.0",
+]
+
 [project.scripts]
 valoscribe = "valoscribe.__main__:app"
 
@@ -34,16 +62,49 @@ valoscribe = "valoscribe.__main__:app"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.uv]
+default-groups = ["cpu"]
+conflicts = [
+    [
+        { group = "cpu" },
+        { group = "cu126" },
+    ],
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", group = "cpu" },
+    { index = "pytorch-cu126", group = "cu126" },
+]
+torchvision = [
+    { index = "pytorch-cpu", group = "cpu" },
+    { index = "pytorch-cu126", group = "cu126" },
+]
+torchcodec = [
+    { index = "pytorch-cpu", group = "cpu" },
+    { index = "pytorch-cu126", group = "cu126" },
+]
+
 [tool.ruff]
 line-length = 100
-target-version = "py310"
+target-version = "py312"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "N", "W"]
 ignore = []
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.12"
 strict = false
 warn_return_any = true
 warn_unused_configs = true
