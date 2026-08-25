@@ -17,6 +17,7 @@ dependencies = [
     "requests>=2.31.0",  # HTTP requests for VLR scraper
     "playwright>=1.40.0",  # Browser automation for VLR scraper
     "faster-whisper>=1.2.1",
+    "easyocr>=1.7.2",  # OCR for scripts/extract_events_ocr.py (killfeed/score/timer, GPU/MPS-accelerated)
 ]
 
 [project.optional-dependencies]
